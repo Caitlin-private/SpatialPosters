@@ -21,9 +21,10 @@ GET https://YOUR-CAITLIN-DOMAIN/api/integrations/spatialposters/title/series/139
 ```
 
 Every request must include `X-SpatialPosters-Key` with the same secret. The
-endpoint returns only title IDs, normalized quality labels, and (for series)
-per-episode quality. It does **not** return Telegram channel IDs, message IDs,
-file URLs, or database credentials.
+endpoint returns only title IDs, normalized resolution labels, and normalized
+visual/audio format tags. Series responses also include per-episode quality and
+format tags. It does **not** return Telegram channel IDs, message IDs, file URLs,
+or database credentials.
 
 ## 2. Configure SpatialPosters (Vercel)
 
@@ -46,21 +47,28 @@ cache still works, but may be reset when Vercel recycles a function instance.
 1. An explicit manual quality set in a SpatialPosters mapping/config remains
    the intentional override.
 2. Otherwise, Caitlin's indexed library quality is used when available.
-3. If Caitlin has no indexed quality for the title, SpatialPosters falls back
-   to JustWatch's streaming-offer quality lookup.
-4. If neither source returns a quality, no quality badge is added.
+3. If Caitlin has no indexed resolution, SpatialPosters uses JustWatch as a
+   resolution-only fallback. JustWatch never supplies HDR/IMAX/Dolby tags.
+4. At most three top-right badges are rendered, in this order: resolution,
+   visual format, then audio format. Visual priority is IMAX Enhanced, IMAX,
+   Dolby Vision, HDR10+, HDR10, HDR, then explicitly detected SDR; audio
+   priority starts with Dolby Atmos and DTS:X.
+5. If no source returns a resolution or format tag, no metadata badge is added.
 
-For a series poster, Caitlin reports a series-level quality only when that
-quality is present in **every indexed episode**. Per-episode values remain
-separate in the API response, so one 4K episode cannot promote the whole show
-to a 4K badge.
+For a series poster, Caitlin reports a series-level resolution, visual tag,
+or audio tag only when it is present in **every indexed episode with available
+streams**. Per-episode values remain separate in the API response, so one 4K
+or HDR episode cannot promote the whole show to that badge.
 
 ## 4. Notes
 
-- Caitlin's current index stores the quality label assigned during ingestion
-  (for example, 720p, 1080p, or 2160p/4K). This integration reports those
-  indexed labels; it does not independently probe the Telegram file stream
-  with ffprobe.
+- Resolution is parsed from the indexed filename when possible, with the
+  stored quality label as fallback. Visual/audio tags are parsed from indexed
+  filenames; this integration does not independently probe streams with ffprobe.
+- SDR is emitted only when the filename explicitly identifies SDR. Missing HDR
+  metadata is never treated as proof of SDR.
+- The existing `docker-compose.yaml` bind-mounts `config.env`; add the secret
+  there and recreate the Caitlin container.
 - JustWatch is a streaming-service fallback, not proof that the title exists
   in Caitlin's own library.
 - Keep both applications on HTTPS. Do not put the shared key in client-side

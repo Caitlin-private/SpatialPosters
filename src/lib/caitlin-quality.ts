@@ -6,7 +6,19 @@ export type CaitlinQuality = {
   available: boolean
   quality: "4K" | "1080p" | "720p" | "480p" | null
   qualities: string[]
-  episodes?: Array<{ season: number; episode: number; quality: string | null; qualities: string[] }>
+  visual?: string[]
+  audio?: string[]
+  episodes?: Array<{
+    season: number; episode: number; quality: string | null; qualities: string[]
+    visual?: string[]; audio?: string[]
+  }>
+}
+
+export type PosterQualityResult = {
+  resolution: string | null
+  visual: string[]
+  audio: string[]
+  source: "caitlin" | "justwatch" | "none"
 }
 
 const memory = new Map<string, { value: CaitlinQuality | null; expires: number }>()
@@ -45,7 +57,7 @@ export async function getCaitlinQuality(
   const apiKey = process.env.CAITLIN_API_KEY?.trim()
   if (!baseUrl || !apiKey) return null
 
-  const key = `spatialposters:caitlin-quality:v1:${mediaType}:${tmdbId}`
+  const key = `spatialposters:caitlin-quality:v2:${mediaType}:${tmdbId}`
   const cached = await readCache(key)
   if (cached !== undefined) return cached
 
@@ -69,26 +81,40 @@ export async function getCaitlinQuality(
   }
 }
 
-/** Caitlin's indexed library wins; JustWatch is used only when no library quality exists. */
+/**
+ * Caitlin supplies resolution + format tags; JustWatch is resolution-only fallback.
+ */
 export async function resolvePosterQuality(
   mediaType: "movie" | "tv",
   tmdbId: number,
   title: string,
   region: string,
-): Promise<string | null> {
+): Promise<PosterQualityResult> {
   const local = await getCaitlinQuality(mediaType, tmdbId)
-  if (local?.quality) return local.quality
-  try {
-    const fallback = await getJWTitleQuality(
-      tmdbId,
-      mediaType === "movie" ? "MOVIE" : "SHOW",
-      title || null,
-      region || "IN",
-      AbortSignal.timeout(4500),
-      "en-IN",
-    )
-    return fallback as JWQuality | null
-  } catch {
-    return null
+  let resolution = local?.quality ?? null
+  let source: PosterQualityResult["source"] = local ? "caitlin" : "none"
+
+  if (!resolution) {
+    try {
+      const fallback = await getJWTitleQuality(
+        tmdbId,
+        mediaType === "movie" ? "MOVIE" : "SHOW",
+        title || null,
+        region || "IN",
+        AbortSignal.timeout(4500),
+        "en-IN",
+      )
+      resolution = fallback as JWQuality | null
+      if (resolution) source = "justwatch"
+    } catch {
+      // Keep Caitlin visual/audio metadata even if JustWatch is unavailable.
+    }
+  }
+
+  return {
+    resolution,
+    visual: local?.visual ?? [],
+    audio: local?.audio ?? [],
+    source,
   }
 }

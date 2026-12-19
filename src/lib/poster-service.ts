@@ -68,6 +68,8 @@ export interface GenerationInput {
   badgeRating: boolean
   manualQuality?: string | null
   badgeFormat?: string | null
+  /** Ordered Caitlin resolution/visual/audio badges, rendered as a top-right stack. */
+  topQualityBadges?: string[]
   topLight: boolean
   targetCenter: number
   /** Modalità layout nastro Netflix + logo network: "left" (Nuvio, default) o "right" (Stremio). */
@@ -425,7 +427,7 @@ export async function generatePosterBuffer(input: GenerationInput): Promise<Buff
     backdropScale, backdropOffsetX, backdropOffsetY,
     blurEnabled, blurHeight, blurIntensity, blurFade, blurDarkness,
     badgesEnabled, rankingEnabled, genreName, voteAverage, badgeStyle,
-    rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality, badgeFormat,
+    rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality, badgeFormat, topQualityBadges,
     topLight, targetCenter, ribbonSide,
     logoScale, logoOffsetX, logoOffsetY,
     mediaType, finalRank, animeRankResult,
@@ -597,8 +599,8 @@ export async function generatePosterBuffer(input: GenerationInput): Promise<Buff
   // Rilevato quando il topBadge è un rank derivato da animeRankResult.
   const isAnimeRank = topBadge?.type === "rank" && animeRankResult !== null && topBadge.rank === animeRankResult
 
-  const hasQualityBadge = !!manualQuality
-  const hasFormatBadge = !!badgeFormat
+  const hasQualityBadge = !topQualityBadges?.length && !!manualQuality
+  const hasFormatBadge = !topQualityBadges?.length && !!badgeFormat
   // Network: sempre visibile quando abilitato, subito sopra il logo film, quasi attaccato — SVG resta raw, TMDB fallback è A (ricolor + ombra) per non risultare scuro.
   const networkRawResult = networkLogoResult
     ? hasDetailed
@@ -915,6 +917,32 @@ export async function generatePosterBuffer(input: GenerationInput): Promise<Buff
     composites.push({ input: finalFormatBadge.png, top: formatTop, left: formatLeft })
   }
 
+
+  // Caitlin's ordered metadata badges: resolution first, then visual, then audio.
+  // Stack them vertically in the top-right corner and cap at three.
+  if (topQualityBadges?.length) {
+    const rightPad = Math.round(18 * STD_W / 380)
+    const topPad = Math.round(18 * STD_H / 570)
+    const gap = Math.max(3, Math.round(5 * STD_H / 570))
+    let top = topPad
+    for (const label of topQualityBadges.slice(0, 3)) {
+      const rendered = await renderQualityBadge(label, STD_W, topLight)
+      if (!rendered) continue
+      const fitted = await fitBadgeToCanvas(rendered, STD_W, STD_H)
+      if (!fitted) continue
+      const left = Math.max(0, STD_W - fitted.w - rightPad)
+      if (finalRankBadge && finalRankLeft !== null && effectiveRankingStyle !== "bar") {
+        const rankLeft = finalRankLeft
+        const rankRight = finalRankLeft + finalRankBadge.w
+        const rankBottom = finalRankTop + finalRankBadge.h
+        const overlapsRank = left < rankRight + 6 && left + fitted.w > rankLeft - 6
+          && top < rankBottom + 4 && top + fitted.h > finalRankTop - 4
+        if (overlapsRank) top = rankBottom + gap
+      }
+      composites.push({ input: fitted.png, top, left })
+      top += fitted.h + gap
+    }
+  }
 
   // -----------------------------------------------------------------------
   // 7. Final composite

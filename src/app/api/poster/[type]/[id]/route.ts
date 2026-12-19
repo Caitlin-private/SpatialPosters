@@ -3,7 +3,7 @@ import sharp from "sharp"
 import { initSharp } from "@/lib/sharp-config"
 import { getImages, getDetails, getExternalIds, getKeywords, resolveRequestApiKey, type TMDBImage, type TMDBCompany } from "@/lib/tmdb"
 import { getJWRankings } from "@/lib/justwatch"
-import { resolvePosterQuality } from "@/lib/caitlin-quality"
+import { resolvePosterQuality, type PosterQualityResult } from "@/lib/caitlin-quality"
 import { getById } from "@/lib/store"
 import { rateLimit, rateLimitKey, rateLimitResponse } from "@/lib/rate-limit"
 import { getServerDefaults } from "@/lib/server-defaults"
@@ -337,7 +337,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
   let productionCompaniesDetailed: { name: string; logoPath: string | null }[] = []
   let imdbId: string | null = null
   let resolvedTitle = ""
-  let autoQualityPromise: Promise<string | null> | null = null
+  let autoQualityPromise: Promise<PosterQualityResult> | null = null
+  let topQualityBadges: string[] | undefined
 
   const queryPoster = req.nextUrl.searchParams.get("poster")
   const queryLogo = req.nextUrl.searchParams.get("logo")
@@ -619,14 +620,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
     // Explicit poster/mapping quality remains a manual override. Otherwise the
     // Caitlin library is queried first, with JustWatch used only as fallback.
     let effectiveQuality = manualQuality
-    if (!manualQuality) {
-      autoQualityPromise = resolvePosterQuality(
-        mediaType,
-        tmdbId,
-        resolvedTitle || mapping?.title || "",
-        posterRegion.code,
-      ).catch(() => null)
-    }
+    autoQualityPromise = resolvePosterQuality(
+      mediaType,
+      tmdbId,
+      resolvedTitle || mapping?.title || "",
+      posterRegion.code,
+    ).catch(() => ({ resolution: null, visual: [], audio: [], source: "none" as const }))
 
     // Rank anime inviato dal client nella preview WYSIWYG (override del fetch).
     const qAnimeRankParam = req.nextUrl.searchParams.get("animerank")
@@ -726,13 +725,28 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
 
     // Quality lookup runs alongside poster/ranking work. Caitlin's library
     // result takes priority; the resolver falls back to JustWatch only on miss.
-    if (!manualQuality && autoQualityPromise) {
+    if (autoQualityPromise) {
       let qualityTimer: ReturnType<typeof setTimeout> | undefined
-      const qualityTimeout = new Promise<string | null>((resolve) => {
+      const qualityTimeout = new Promise<null>((resolve) => {
         qualityTimer = setTimeout(() => resolve(null), 6000)
       })
-      effectiveQuality = await Promise.race([autoQualityPromise, qualityTimeout])
+      const resolvedQuality = await Promise.race([autoQualityPromise, qualityTimeout])
       if (qualityTimer) clearTimeout(qualityTimer)
+      if (resolvedQuality) {
+        effectiveQuality = manualQuality || resolvedQuality.resolution
+        const visualOrder = ["IMAX Enhanced", "IMAX", "Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR", "HLG"]
+        const audioOrder = ["Dolby Atmos", "DTS:X", "TrueHD", "DTS-HD MA", "DTS-HD", "DTS-ES", "DTS", "Dolby"]
+        const visual = new Set((resolvedQuality.visual || []).map((x) => x.toLowerCase()))
+        const audio = new Set((resolvedQuality.audio || []).map((x) => x.toLowerCase()))
+        const visualBadges = visualOrder.filter((x) => visual.has(x.toLowerCase()))
+        const audioBadges = audioOrder.filter((x) => audio.has(x.toLowerCase()))
+        const resolutionBadge = manualQuality || resolvedQuality.resolution
+        const orderedBadges = [resolutionBadge, ...visualBadges, ...audioBadges, badgeFormat]
+          .filter((x): x is string => !!x)
+        topQualityBadges = orderedBadges.filter(
+          (x, index) => orderedBadges.findIndex((value) => value.toLowerCase() === x.toLowerCase()) === index,
+        ).slice(0, 3)
+      }
     }
 
     // A1: upgrade del voto con la media TMDB+IMDb, ma con tetto breve: oltre
@@ -977,7 +991,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
       backdropScale, backdropOffsetX, backdropOffsetY,
       blurEnabled, blurHeight, blurIntensity, blurFade, blurDarkness,
       badgesEnabled, rankingEnabled, genreName, voteAverage, badgeStyle,
-      rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality: effectiveQuality, badgeFormat,
+      rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality: effectiveQuality, badgeFormat, topQualityBadges,
       topLight, targetCenter, ribbonSide,
       logoScale, logoOffsetX, logoOffsetY,
       mediaType: mediaType as "movie" | "tv",
