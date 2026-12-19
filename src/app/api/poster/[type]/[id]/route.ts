@@ -3,6 +3,7 @@ import sharp from "sharp"
 import { initSharp } from "@/lib/sharp-config"
 import { getImages, getDetails, getExternalIds, getKeywords, resolveRequestApiKey, type TMDBImage, type TMDBCompany } from "@/lib/tmdb"
 import { getJWRankings } from "@/lib/justwatch"
+import { resolvePosterQuality } from "@/lib/caitlin-quality"
 import { getById } from "@/lib/store"
 import { rateLimit, rateLimitKey, rateLimitResponse } from "@/lib/rate-limit"
 import { getServerDefaults } from "@/lib/server-defaults"
@@ -335,6 +336,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
   let tmdbNetworksDetailed: { name: string; logoPath: string | null }[] = []
   let productionCompaniesDetailed: { name: string; logoPath: string | null }[] = []
   let imdbId: string | null = null
+  let resolvedTitle = ""
+  let autoQualityPromise: Promise<string | null> | null = null
 
   const queryPoster = req.nextUrl.searchParams.get("poster")
   const queryLogo = req.nextUrl.searchParams.get("logo")
@@ -442,6 +445,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
         setTMDBSessionCache(mediaType, tmdbId, { details: det, images, externalIds: ext })
       }
       imdbId = extIds.imdb_id
+      resolvedTitle = details.title || details.name || ""
       // A1: fetch deferito — la media TMDB+IMDb parte subito ma non blocca.
       ratingAbort = imdbId ? new AbortController() : null
       aggregatedRating = imdbId
@@ -612,6 +616,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
     const rankingEnabledEarly = hasQueryEarly ? (qRankingEarly !== null ? qRankingEarly !== "0" : rankingBadges) : true
     const qMqEarly = req.nextUrl.searchParams.get("mq")
     const manualQuality = qMqEarly !== null ? qMqEarly : (mapping?.manualQuality ?? configOverride?.manualQuality ?? sd.manualQuality ?? null)
+    // Explicit poster/mapping quality remains a manual override. Otherwise the
+    // Caitlin library is queried first, with JustWatch used only as fallback.
+    let effectiveQuality = manualQuality
+    if (!manualQuality) {
+      autoQualityPromise = resolvePosterQuality(
+        mediaType,
+        tmdbId,
+        resolvedTitle || mapping?.title || "",
+        posterRegion.code,
+      ).catch(() => null)
+    }
 
     // Rank anime inviato dal client nella preview WYSIWYG (override del fetch).
     const qAnimeRankParam = req.nextUrl.searchParams.get("animerank")
@@ -708,6 +723,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
         })(),
       ]),
     ])
+
+    // Quality lookup runs alongside poster/ranking work. Caitlin's library
+    // result takes priority; the resolver falls back to JustWatch only on miss.
+    if (!manualQuality && autoQualityPromise) {
+      let qualityTimer: ReturnType<typeof setTimeout> | undefined
+      const qualityTimeout = new Promise<string | null>((resolve) => {
+        qualityTimer = setTimeout(() => resolve(null), 6000)
+      })
+      effectiveQuality = await Promise.race([autoQualityPromise, qualityTimeout])
+      if (qualityTimer) clearTimeout(qualityTimer)
+    }
 
     // A1: upgrade del voto con la media TMDB+IMDb, ma con tetto breve: oltre
     // RATING_WAIT_MS si usa il voto TMDB già impostato (niente blocco lungo).
@@ -860,7 +886,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
         imdbTop250: !!imdbTop250,
       }
       const badgeComputed = computeTopBadge(badgeInput, t, locale)
-      log.info("Debug mode", { mediaType, tmdbId, imdbId, imdbTop250: !!imdbTop250, badge: badgeComputed.badge?.label ?? "null", vote: voteAverage, genre: genreName, quality: manualQuality })
+      log.info("Debug mode", { mediaType, tmdbId, imdbId, imdbTop250: !!imdbTop250, badge: badgeComputed.badge?.label ?? "null", vote: voteAverage, genre: genreName, quality: effectiveQuality })
       completePosterRender(null)
       return Response.json({
         meta: {
@@ -879,7 +905,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
         },
         genre: { name: genreName, year: releaseDate?.slice(0, 4) },
         vote: { average: voteAverage },
-        quality: manualQuality,
+        quality: effectiveQuality,
         format: badgeFormat,
         rankings: {
           justwatch: rankingResult,
@@ -912,7 +938,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
             badgeGenre,
             badgeYear,
             badgeRating,
-            manualQuality,
+            manualQuality: effectiveQuality,
             badgeFormat,
             customBadge: queryExtra,
           },
@@ -951,7 +977,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
       backdropScale, backdropOffsetX, backdropOffsetY,
       blurEnabled, blurHeight, blurIntensity, blurFade, blurDarkness,
       badgesEnabled, rankingEnabled, genreName, voteAverage, badgeStyle,
-      rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality, badgeFormat,
+      rankingBadgeStyle, badgeGenre, badgeYear, badgeRating, manualQuality: effectiveQuality, badgeFormat,
       topLight, targetCenter, ribbonSide,
       logoScale, logoOffsetX, logoOffsetY,
       mediaType: mediaType as "movie" | "tv",
