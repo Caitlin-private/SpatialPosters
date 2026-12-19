@@ -9,7 +9,7 @@ import { buildPosterPublicUrl } from "@/lib/poster-public-url"
 import { getServerDefaults } from "@/lib/server-defaults"
 import { buildStremioPosterSearchParams } from "@/lib/stremio-poster-params"
 import { getAll } from "@/lib/store"
-import { getTrending, resolveRequestApiKey } from "@/lib/tmdb"
+import { getTrending, resolveRequestApiKey, TMDB_BASE_URL } from "@/lib/tmdb"
 import { rateLimit, rateLimitKey, rateLimitResponse } from "@/lib/rate-limit"
 import { checkAdminToken, adminAuthResponse, isSameOrigin, originMismatchResponse } from "@/lib/auth"
 import { createLogger } from "@/lib/logger"
@@ -68,6 +68,22 @@ function dedupeTargets(targets: readonly WarmupTarget[]): WarmupTarget[] {
 
 function addTarget(targets: WarmupTarget[], target: WarmupTarget): void {
   if (target.id > 0) targets.push(target)
+}
+
+async function getTmdbWarmupItems(path: string, apiKey: string, region: string): Promise<Array<{ id: number; genre_ids?: number[] }>> {
+  const url = new URL(`${TMDB_BASE_URL}${path}`)
+  url.searchParams.set("api_key", apiKey)
+  url.searchParams.set("language", "en-US")
+  url.searchParams.set("page", "1")
+  if (path.startsWith("/movie/")) url.searchParams.set("region", region)
+  if (path === "/discover/tv") {
+    url.searchParams.set("sort_by", "popularity.desc")
+    url.searchParams.set("first_air_date.gte", new Date().toISOString().slice(0, 10))
+  }
+  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+  if (!response.ok) throw new Error(`TMDB warmup failed: ${response.status}`)
+  const body = await response.json() as { results?: Array<{ id: number; genre_ids?: number[] }> }
+  return body.results ?? []
 }
 
 function buildPosterUrl(input: BuildPosterUrlInput): URL {
@@ -136,18 +152,23 @@ export async function POST(req: NextRequest) {
 
   const apiKey = resolveRequestApiKey(req)
   const lang = req.nextUrl.searchParams.get("lang") || "it"
+  const region = (req.nextUrl.searchParams.get("region") || "IT").toUpperCase()
   const concurrency = boundedInt({ value: req.nextUrl.searchParams.get("concurrency"), fallback: 3, min: 1, max: 8 })
   const trendingLimit = boundedInt({ value: req.nextUrl.searchParams.get("trending"), fallback: 50, min: 0, max: 100 })
-  const justWatchLimit = boundedInt({ value: req.nextUrl.searchParams.get("justwatch"), fallback: 20, min: 0, max: 50 })
+  const justWatchLimit = boundedInt({ value: req.nextUrl.searchParams.get("justwatch"), fallback: 10, min: 0, max: 50 })
   const mappingLimit = boundedInt({ value: req.nextUrl.searchParams.get("mappings"), fallback: 200, min: 0, max: 500 })
 
   try {
-    const [movies, tv, jwMovies, jwShows, mappings] = await Promise.allSettled([
+    const [movies, tv, jwMovies, jwShows, mappings, latestMovies, latestSeries, upcomingMovies, upcomingSeries] = await Promise.allSettled([
       getTrending("movie", "day", apiKey, 1),
       getTrending("tv", "day", apiKey, 1),
-      justWatchLimit > 0 ? getJWRankings("MOVIE", "IT", justWatchLimit) : Promise.resolve([]),
-      justWatchLimit > 0 ? getJWRankings("SHOW", "IT", justWatchLimit) : Promise.resolve([]),
+      justWatchLimit > 0 ? getJWRankings("MOVIE", region, justWatchLimit) : Promise.resolve([]),
+      justWatchLimit > 0 ? getJWRankings("SHOW", region, justWatchLimit) : Promise.resolve([]),
       getAll(),
+      apiKey ? getTmdbWarmupItems("/movie/now_playing", apiKey, region) : Promise.resolve([]),
+      apiKey ? getTmdbWarmupItems("/tv/airing_today", apiKey, region) : Promise.resolve([]),
+      apiKey ? getTmdbWarmupItems("/movie/upcoming", apiKey, region) : Promise.resolve([]),
+      apiKey ? getTmdbWarmupItems("/discover/tv", apiKey, region) : Promise.resolve([]),
     ])
 
     const targets: WarmupTarget[] = []
@@ -171,6 +192,27 @@ export async function POST(req: NextRequest) {
         addTarget(targets, { type: "series", id: item.tmdbId, source: "justwatch" })
       }
     }
+    for (const [result, type, source] of [
+      [latestMovies, "movie", "tmdb-latest"],
+      [latestSeries, "series", "tmdb-latest"],
+      [upcomingMovies, "movie", "tmdb-upcoming"],
+      [upcomingSeries, "series", "tmdb-upcoming"],
+    ] as const) {
+      if (result.status === "fulfilled") {
+        for (const item of result.value.slice(0, 10)) addTarget(targets, { type, id: item.id, source })
+      }
+    }
+    if (movies.status === "fulfilled") {
+      for (const item of movies.value.results.filter((item) => item.genre_ids?.includes(16)).slice(0, 10)) {
+        addTarget(targets, { type: "movie", id: item.id, source: "anime-trending" })
+      }
+    }
+    if (tv.status === "fulfilled") {
+      for (const item of tv.value.results.filter((item) => item.genre_ids?.includes(16)).slice(0, 10)) {
+        addTarget(targets, { type: "series", id: item.id, source: "anime-trending" })
+      }
+    }
+
     if (mappings.status === "fulfilled") {
       for (const mapping of mappings.value.slice(0, mappingLimit)) {
         addTarget(targets, { type: routeTypeForMedia(mapping.mediaType), id: mapping.tmdbId, source: "mapping" })

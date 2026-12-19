@@ -8,17 +8,25 @@ describe("catalog definitions", () => {
     const warmupCatalogs = getWarmupCatalogs()
 
     expect(warmupCatalogs.map((catalog) => catalog.id)).toEqual([
+      "pictorium-tmdb-latest-movies",
+      "pictorium-tmdb-latest-series",
+      "pictorium-tmdb-upcoming-movies",
+      "pictorium-tmdb-upcoming-series",
+      "pictorium-tmdb-trending-movies",
+      "pictorium-tmdb-trending-series",
       "pictorium-jw-movies",
       "pictorium-jw-series",
       "pictorium-netflix-movies",
       "pictorium-netflix-series",
       "pictorium-prime-movies",
       "pictorium-prime-series",
+      "pictorium-anime-trending-movies",
+      "pictorium-anime-trending-series",
       "pictorium-anime-movies",
       "pictorium-anime",
     ])
     expect(warmupCatalogs.every((catalog) => manifestIds.has(catalog.id))).toBe(true)
-    expect(WARMUP_CATALOG_IDS).toHaveLength(8)
+    expect(WARMUP_CATALOG_IDS).toHaveLength(16)
   })
 
   it("emits only pictorium-* catalog IDs", () => {

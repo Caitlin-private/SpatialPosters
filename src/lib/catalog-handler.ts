@@ -7,7 +7,7 @@ import { getServerDefaults } from "@/lib/server-defaults"
 import { POSTER_URL_VERSION } from "@/lib/render-version"
 import { getById } from "@/lib/store"
 import { decodeConfig, type PictoriumUserConfig } from "@/lib/config-token"
-import { getDetails, getGenreList, getImages, personMovieCredits, personTvCredits, posterUrlOriginal, resolveRequestApiKey, searchMovies, searchPerson, searchTV, tmdbFindByImdb, type TMDBDetails } from "@/lib/tmdb"
+import { getDetails, getGenreList, getImages, personMovieCredits, personTvCredits, posterUrlOriginal, resolveRequestApiKey, TMDB_BASE_URL, searchMovies, searchPerson, searchTV, tmdbFindByImdb, type TMDBDetails } from "@/lib/tmdb"
 import { resolveImdbId } from "@/lib/imdb-cache"
 import { fetchMDBList } from "@/lib/mdblist"
 import { fetchUnifiedCatalogItems } from "@/lib/custom-catalog-providers"
@@ -542,6 +542,46 @@ export async function pictoriumCatalog(
           }
         }, 5)
       }
+    } else if (catalogId.startsWith("pictorium-tmdb-")) {
+      if (!apiKey) return catalogResponse({ metas: [] })
+      const isMovie = stType === "movie"
+      const mediaPath = isMovie ? "movie" : "tv"
+      const isUpcoming = catalogId.includes("upcoming-")
+      const endpoint = catalogId.includes("trending-")
+        ? `/trending/${mediaPath}/week`
+        : isUpcoming
+          ? (isMovie ? "/movie/upcoming" : "/discover/tv")
+          : (isMovie ? "/movie/now_playing" : "/tv/airing_today")
+      const page = Math.floor((extra.skip ?? 0) / 20) + 1
+      const url = new URL(`${TMDB_BASE_URL}${endpoint}`)
+      url.searchParams.set("api_key", apiKey)
+      url.searchParams.set("language", tmdbLang)
+      url.searchParams.set("page", String(page))
+      if (isMovie) url.searchParams.set("region", region.code)
+      if (isUpcoming && !isMovie) {
+        url.searchParams.set("sort_by", "popularity.desc")
+        url.searchParams.set("first_air_date.gte", new Date().toISOString().slice(0, 10))
+      }
+      const response = await fetch(url, { signal: AbortSignal.timeout(12_000) })
+      if (!response.ok) throw new Error(`TMDB catalogue request failed: ${response.status}`)
+      const payload = await response.json() as { results?: Array<{ id: number; title?: string; name?: string; poster_path?: string | null; backdrop_path?: string | null; overview?: string; release_date?: string; first_air_date?: string; vote_average?: number }> }
+      const offset = (extra.skip ?? 0) % 20
+      const rows = (payload.results ?? []).slice(offset, offset + 20)
+      metas = await concurrentMap(rows, async (item) => {
+        const [imdbId, poster, logo] = await Promise.all([
+          resolveImdbId(mediaPath, item.id, apiKey),
+          pictoriumPosterUrl(req, stType, item.id, configParam, userParam, mdblistKeyParam, undefined, posterLang, region.code),
+          catalogLogo(mediaPath, item.id, apiKey, tmdbLang),
+        ])
+        const background = catalogBackground(item.backdrop_path)
+        return {
+          id: catalogMetaId(imdbId, item.id), type: stType,
+          name: item.title || item.name || "", poster, background, banner: background, logo,
+          releaseInfo: (item.release_date || item.first_air_date || "").slice(0, 4) || undefined,
+          imdbRating: item.vote_average ? item.vote_average.toFixed(1) : undefined,
+          description: item.overview || undefined,
+        }
+      }, 5)
     } else if (catalogId.startsWith("pictorium-jw")) {
       // Fix L12: la chiave si controlla PRIMA del fetch JustWatch
       if (!apiKey) return catalogResponse({ metas: [] })
@@ -599,6 +639,32 @@ export async function pictoriumCatalog(
           imdbRating: r.d.vote_average ? r.d.vote_average.toFixed(1) : undefined,
           genres: (r.d.genres || []).map((g) => g.name).filter(Boolean),
           description: r.d.overview ?? undefined,
+        }
+      }, 5)
+    } else if (catalogId.startsWith("pictorium-anime-trending-")) {
+      if (!apiKey) return catalogResponse({ metas: [] })
+      const mediaPath = stType === "movie" ? "movie" : "tv"
+      const url = new URL(`${TMDB_BASE_URL}/trending/${mediaPath}/week`)
+      url.searchParams.set("api_key", apiKey)
+      url.searchParams.set("language", tmdbLang)
+      const response = await fetch(url, { signal: AbortSignal.timeout(12_000) })
+      if (!response.ok) throw new Error(`TMDB anime trending request failed: ${response.status}`)
+      const payload = await response.json() as { results?: Array<{ id: number; title?: string; name?: string; poster_path?: string | null; backdrop_path?: string | null; overview?: string; release_date?: string; first_air_date?: string; vote_average?: number; genre_ids?: number[] }> }
+      const offset = (extra.skip ?? 0) % 20
+      const rows = (payload.results ?? []).filter((item) => item.genre_ids?.includes(16)).slice(offset, offset + 20)
+      metas = await concurrentMap(rows, async (item) => {
+        const [imdbId, poster, logo] = await Promise.all([
+          resolveImdbId(mediaPath, item.id, apiKey),
+          pictoriumPosterUrl(req, stType, item.id, configParam, userParam, mdblistKeyParam, undefined, posterLang, region.code),
+          catalogLogo(mediaPath, item.id, apiKey, tmdbLang),
+        ])
+        const background = catalogBackground(item.backdrop_path)
+        return {
+          id: catalogMetaId(imdbId, item.id), type: stType,
+          name: item.title || item.name || "", poster, background, banner: background, logo,
+          releaseInfo: (item.release_date || item.first_air_date || "").slice(0, 4) || undefined,
+          imdbRating: item.vote_average ? item.vote_average.toFixed(1) : undefined,
+          description: item.overview || undefined,
         }
       }, 5)
     } else if (catalogId.startsWith("pictorium-anime")) {

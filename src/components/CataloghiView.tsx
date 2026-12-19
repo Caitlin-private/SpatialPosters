@@ -4,6 +4,7 @@ import { usePSelector } from "@/lib/context"
 import { useT } from "@/lib/contexts/TranslationContext"
 import { usePosterEditor } from "@/lib/contexts/PosterEditorContext"
 import { getRegionDef } from "@/lib/regions"
+import { SPATIALPOSTERS_CATALOGS } from "@/lib/catalog-definitions"
 import { toSearchResult } from "@/lib/types"
 import { useState, useEffect, useMemo } from "react"
 import { createPortal } from "react-dom"
@@ -261,6 +262,50 @@ function CustomCatalogEntry({
   )
 }
 
+function BuiltInCatalogPreview({
+  catalog,
+  apiKey,
+  mdblistKey,
+  region,
+  openGrid,
+  onItemClick,
+  savedKeys,
+}: {
+  catalog: (typeof SPATIALPOSTERS_CATALOGS)[number]
+  apiKey: string
+  mdblistKey: string
+  region: string
+  openGrid: (items: GridViewItem[], title: string) => void
+  onItemClick: (item: SimklCardItem) => void
+  savedKeys: Set<string>
+}) {
+  const [items, setItems] = useState<SimklCardItem[]>([])
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let active = true
+    const params = new URLSearchParams({ api_key: apiKey, mdblist_key: mdblistKey, region, lang: getRegionDef(region).lang })
+    fetch(`/catalog/${catalog.type}/${catalog.id}.json?${params}`)
+      .then((r) => r.ok ? r.json() : { metas: [] })
+      .then((body: { metas?: Array<{ id?: string; name?: string; poster?: string | null }> }) => {
+        if (!active) return
+        setItems((body.metas ?? []).slice(0, 10).map((meta) => {
+          const match = meta.id?.match(/(?:tmdb:)?(\d+)/)
+          return { tmdbId: match ? Number(match[1]) : null, id: match ? Number(match[1]) : null,
+            title: meta.name ?? "", name: meta.name ?? "", poster_path: meta.poster ?? null,
+            media_type: catalog.type === "movie" ? "movie" : "tv" }
+        }))
+      })
+      .catch(() => { if (active) setItems([]) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [catalog.id, catalog.type, apiKey, mdblistKey, region])
+  if (loading && items.length === 0) return <div className="h-24 rounded-xl bg-surface/40 animate-pulse" />
+  if (!items.length) return null
+  return <SimklCard className="simkl-list-card--fill" items={items} title={catalog.name} totalCount={items.length}
+    onClick={() => openGrid(items.map((item) => ({ tmdbId: item.tmdbId ?? null, mediaType: catalog.type === "movie" ? "movie" : "tv", title: item.title ?? "", posterPath: item.poster_path ?? null })), catalog.name)}
+    onItemClick={onItemClick} savedKeys={savedKeys} />
+}
+
 export function CataloghiView() {
   const mappings = usePSelector((v) => v.mappings)
   const navigateToPoster = usePSelector((v) => v.navigateToPoster)
@@ -273,6 +318,8 @@ export function CataloghiView() {
   const tmdbKey = usePSelector((v) => v.tmdbKey)
   const mdblistApiKey = usePSelector((v) => v.mdblistApiKey)
   const { t } = useT()
+  const editor = usePosterEditor()
+  const selectedRegion = editor.region
   const typeFilters = useMemo(() => [
     { id: "all", label: t("ui.all") },
     { id: "movie", label: t("ui.movie") },
@@ -411,6 +458,21 @@ export function CataloghiView() {
           ))}
         </div>
       )}
+
+      <ScrollReveal animation="fade-up" threshold={0.05}>
+        <section className="mb-12 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="section-heading text-xl font-bold">Discover</h2>
+            <span className="text-xs text-muted">TMDB · JustWatch · FlixPatrol · Anime</span>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {SPATIALPOSTERS_CATALOGS.map((catalog) => (
+              <BuiltInCatalogPreview key={catalog.id} catalog={catalog} apiKey={tmdbKey} mdblistKey={mdblistApiKey} region={selectedRegion}
+                openGrid={openGrid} onItemClick={navigateToItem} savedKeys={savedKeys} />
+            ))}
+          </div>
+        </section>
+      </ScrollReveal>
 
       {/* Custom Catalogs List */}
       {filteredCustomCatalogs.length > 0 ? (

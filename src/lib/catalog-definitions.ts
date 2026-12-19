@@ -11,6 +11,12 @@ export type SpatialCatalogDefinition = {
 }
 
 export const SPATIALPOSTERS_CATALOGS: readonly SpatialCatalogDefinition[] = [
+  { id: "pictorium-tmdb-latest-movies", name: "🆕 Latest Movies · TMDB", type: "movie" },
+  { id: "pictorium-tmdb-latest-series", name: "🆕 Latest Series · TMDB", type: "series" },
+  { id: "pictorium-tmdb-upcoming-movies", name: "🎬 Coming Soon · Movies", type: "movie" },
+  { id: "pictorium-tmdb-upcoming-series", name: "📺 Coming Soon · Series", type: "series" },
+  { id: "pictorium-tmdb-trending-movies", name: "🔥 Trending Movies · TMDB", type: "movie" },
+  { id: "pictorium-tmdb-trending-series", name: "🔥 Trending Series · TMDB", type: "series" },
   { id: "pictorium-jw-movies", name: "📈 Top 20 Film", type: "movie" },
   { id: "pictorium-jw-series", name: "📈 Top 20 Serie TV", type: "series" },
   { id: "pictorium-jw-new-movies", name: "🆕 Nuove Uscite Film", type: "movie" },
@@ -29,6 +35,8 @@ export const SPATIALPOSTERS_CATALOGS: readonly SpatialCatalogDefinition[] = [
   { id: "pictorium-paramount-series", name: "🏔️ Paramount+ — Serie TV", type: "series" },
   { id: "pictorium-crunchyroll-series", name: "🍥 Crunchyroll — Anime & Serie", type: "series" },
   { id: "pictorium-crunchyroll-movies", name: "🍥 Crunchyroll — Film Anime", type: "movie" },
+  { id: "pictorium-anime-trending-movies", name: "🔥 Trending Anime Movies", type: "movie" },
+  { id: "pictorium-anime-trending-series", name: "🔥 Trending Anime Series", type: "series" },
   { id: "pictorium-anime-movies", name: "⛩️ Top 20 Film Anime", type: "movie" },
   { id: "pictorium-anime", name: "⛩️ Top 20 Serie Anime", type: "series" },
 ] as const
@@ -57,12 +65,20 @@ export const SPATIALPOSTERS_PEOPLE_SEARCH_CATALOGS = [
 ] as const satisfies readonly SpatialCatalogDefinition[]
 
 export const WARMUP_CATALOG_IDS = [
+  "pictorium-tmdb-latest-movies",
+  "pictorium-tmdb-latest-series",
+  "pictorium-tmdb-upcoming-movies",
+  "pictorium-tmdb-upcoming-series",
+  "pictorium-tmdb-trending-movies",
+  "pictorium-tmdb-trending-series",
   "pictorium-jw-movies",
   "pictorium-jw-series",
   "pictorium-netflix-movies",
   "pictorium-netflix-series",
   "pictorium-prime-movies",
   "pictorium-prime-series",
+  "pictorium-anime-trending-movies",
+  "pictorium-anime-trending-series",
   "pictorium-anime-movies",
   "pictorium-anime",
 ] as const
