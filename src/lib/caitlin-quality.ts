@@ -1,5 +1,5 @@
 import { kv } from "@vercel/kv"
-import { getJWTitleQuality, type JWQuality } from "@/lib/justwatch"
+import { getJWTitleQuality } from "@/lib/justwatch"
 
 export type CaitlinQuality = {
   source: "caitlin"
@@ -104,7 +104,8 @@ export async function resolvePosterQuality(
         AbortSignal.timeout(4500),
         "en-IN",
       )
-      resolution = fallback as JWQuality | null
+      // JustWatch's "SD" is too broad to claim a specific poster resolution.
+      resolution = fallback === "SD" ? null : fallback
       if (resolution) source = "justwatch"
     } catch {
       // Keep Caitlin visual/audio metadata even if JustWatch is unavailable.

@@ -723,31 +723,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
       ]),
     ])
 
-    // Quality lookup runs alongside poster/ranking work. Caitlin's library
-    // result takes priority; the resolver falls back to JustWatch only on miss.
-    if (autoQualityPromise) {
-      let qualityTimer: ReturnType<typeof setTimeout> | undefined
-      const qualityTimeout = new Promise<null>((resolve) => {
-        qualityTimer = setTimeout(() => resolve(null), 6000)
-      })
-      const resolvedQuality = await Promise.race([autoQualityPromise, qualityTimeout])
-      if (qualityTimer) clearTimeout(qualityTimer)
-      if (resolvedQuality) {
-        effectiveQuality = manualQuality || resolvedQuality.resolution
-        const visualOrder = ["IMAX Enhanced", "IMAX", "Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR", "HLG"]
-        const audioOrder = ["Dolby Atmos", "DTS:X", "TrueHD", "DTS-HD MA", "DTS-HD", "DTS-ES", "DTS", "Dolby"]
-        const visual = new Set((resolvedQuality.visual || []).map((x) => x.toLowerCase()))
-        const audio = new Set((resolvedQuality.audio || []).map((x) => x.toLowerCase()))
-        const visualBadges = visualOrder.filter((x) => visual.has(x.toLowerCase()))
-        const audioBadges = audioOrder.filter((x) => audio.has(x.toLowerCase()))
-        const resolutionBadge = manualQuality || resolvedQuality.resolution
-        const orderedBadges = [resolutionBadge, ...visualBadges, ...audioBadges, badgeFormat]
-          .filter((x): x is string => !!x)
-        topQualityBadges = orderedBadges.filter(
-          (x, index) => orderedBadges.findIndex((value) => value.toLowerCase() === x.toLowerCase()) === index,
-        ).slice(0, 3)
-      }
-    }
 
     // A1: upgrade del voto con la media TMDB+IMDb, ma con tetto breve: oltre
     // RATING_WAIT_MS si usa il voto TMDB già impostato (niente blocco lungo).
@@ -864,7 +839,31 @@ export async function GET(req: NextRequest, { params }: { params: Promise<RouteP
       queryExtra, qNetLogo, networkLogo, ribbonSide,
     } = renderConfig
 
-
+    // Resolve quality after render config so badgeFormat is already available.
+    // Caitlin's library result takes priority; JustWatch is resolution-only fallback.
+    if (autoQualityPromise) {
+      let qualityTimer: ReturnType<typeof setTimeout> | undefined
+      const qualityTimeout = new Promise<null>((resolve) => {
+        qualityTimer = setTimeout(() => resolve(null), 6000)
+      })
+      const resolvedQuality = await Promise.race([autoQualityPromise, qualityTimeout])
+      if (qualityTimer) clearTimeout(qualityTimer)
+      if (resolvedQuality) {
+        effectiveQuality = manualQuality || resolvedQuality.resolution
+        const visualOrder = ["IMAX Enhanced", "IMAX", "Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR", "HLG"]
+        const audioOrder = ["Dolby Atmos", "DTS:X", "TrueHD", "DTS-HD MA", "DTS-HD", "DTS-ES", "DTS", "Dolby"]
+        const visual = new Set((resolvedQuality.visual || []).map((x) => x.toLowerCase()))
+        const audio = new Set((resolvedQuality.audio || []).map((x) => x.toLowerCase()))
+        const visualBadges = visualOrder.filter((x) => visual.has(x.toLowerCase()))
+        const audioBadges = audioOrder.filter((x) => audio.has(x.toLowerCase()))
+        const resolutionBadge = manualQuality || resolvedQuality.resolution
+        const orderedBadges = [resolutionBadge, ...visualBadges, ...audioBadges, badgeFormat]
+          .filter((x): x is string => !!x)
+        topQualityBadges = orderedBadges.filter(
+          (x, index) => orderedBadges.findIndex((value) => value.toLowerCase() === x.toLowerCase()) === index,
+        ).slice(0, 3)
+      }
+    }
 
     const locale = req.nextUrl.searchParams.get("lang") || mapping?.language || "it"
     const targetCenter = Math.round(30 * STD_H / 570)
